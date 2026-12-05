@@ -108,4 +108,114 @@ describe("glass-press lock", () => {
     expect(binder).toMatch(/GLASS_PRESS_CLASS/);
     expect(pkg).not.toMatch(/framer-motion/);
   });
+
+  it("lists every GLASS_PRESS_TARGETS entry in each shared glass-press CSS block", () => {
+    const css = readFileSync("src/styles.css", "utf8");
+    const rules = cssRules(css);
+    const missing: string[] = [];
+    for (const block of GLASS_PRESS_BLOCKS) {
+      const selectors = selectorsForBlock(rules, block);
+      if (selectors.length === 0) {
+        missing.push(
+          `src/styles.css is missing the "${block.name}" block. Add every GLASS_PRESS_TARGETS selector there.`,
+        );
+        continue;
+      }
+      for (const target of GLASS_PRESS_TARGETS) {
+        for (const required of block.required(target)) {
+          if (!hasSelector(selectors, required)) {
+            missing.push(
+              `Add "${required}" to the "${block.name}" block in src/styles.css. GLASS_PRESS_TARGETS includes "${target}".`,
+            );
+          }
+        }
+      }
+    }
+    expect(missing).toEqual([]);
+  });
 });
+
+type CssRule = { selectors: string[]; body: string };
+
+type GlassBlock = {
+  name: string;
+  bodyIncludes: string;
+  anchor: string;
+  union: boolean;
+  required: (target: string) => string[];
+};
+
+const GLASS_PRESS_BLOCKS: GlassBlock[] = [
+  {
+    name: "reduce-effects backdrop-filter: none",
+    bodyIncludes: "backdrop-filter: none",
+    anchor: ".reduce-effects .btn",
+    union: false,
+    required: (target) => [`.reduce-effects ${target}`],
+  },
+  {
+    name: "glass host position: relative",
+    bodyIncludes: "position: relative",
+    anchor: ".btn",
+    union: false,
+    required: (target) => [target],
+  },
+  {
+    name: "ripple ::before layer",
+    bodyIncludes: "var(--ripple-x, 50%)",
+    anchor: ".btn::before",
+    union: false,
+    required: (target) => [`${target}::before`],
+  },
+  {
+    name: "is-rippling ::before animation",
+    bodyIncludes: "animation: glass-ripple",
+    anchor: ".btn.is-rippling::before",
+    union: false,
+    required: (target) => [`${target}.is-rippling::before`],
+  },
+  {
+    name: "reduced-motion transform: none",
+    bodyIncludes: "transform: none",
+    anchor: ".btn.is-pressing",
+    union: false,
+    required: (target) => [`${target}:active`, `${target}.is-pressing`],
+  },
+  {
+    name: "press scale(var(--glass-press-scale))",
+    bodyIncludes: "scale(var(--glass-press-scale))",
+    anchor: ".btn.is-pressing",
+    union: true,
+    required: (target) => [`${target}:active`, `${target}.is-pressing`],
+  },
+];
+
+function cssRules(css: string): CssRule[] {
+  const rules: CssRule[] = [];
+  const re = /([^{]+)\{([^{}]*)\}/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(css))) {
+    rules.push({
+      selectors: match[1]
+        .split(",")
+        .map((part) => part.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ").trim())
+        .filter((part) => part.length > 0 && !part.startsWith("@") && !part.includes("{")),
+      body: match[2],
+    });
+  }
+  return rules;
+}
+
+function hasSelector(selectors: string[], required: string): boolean {
+  return selectors.some((selector) => selector === required || selector.endsWith(` ${required}`));
+}
+
+function selectorsForBlock(rules: CssRule[], block: GlassBlock): string[] {
+  if (block.union) {
+    return rules.filter((rule) => rule.body.includes(block.bodyIncludes)).flatMap((rule) => rule.selectors);
+  }
+  const matched = rules.filter(
+    (rule) => rule.body.includes(block.bodyIncludes) && hasSelector(rule.selectors, block.anchor),
+  );
+  return matched[0]?.selectors ?? [];
+}
