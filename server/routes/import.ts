@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { normalizeLoggedAt, normalizeOpenedOn } from "../../shared/import/dates.js";
-import { validate as zValidator } from "../validate.js";
+import { cappedArray, validate as zValidator } from "../validate.js";
 import { newId, requireUser } from "../auth.js";
 import type { Env, PeptideRow } from "../context.js";
 import type { Database, SqlValue } from "../db.js";
@@ -80,27 +80,14 @@ const doseSchema = z.object({
   loggedAt: loggedAtSchema.optional(),
 });
 
-/**
- * Length is checked before item schemas run. `z.array().max()` still parses every
- * element, and safeParseAsync builds a promise per element, so a huge array hangs.
- */
-function capped<T extends z.ZodTypeAny>(item: T, max: number) {
-  return z
-    .custom<unknown[]>(
-      (value) => Array.isArray(value) && value.length <= max,
-      `Array must contain at most ${max} element(s)`,
-    )
-    .pipe(z.array(item));
-}
-
 export const recordsSchema = z.object({
   source: z.enum(["whoop", "garmin", "apple", "helix"]),
-  healthDays: capped(daySchema, 400),
-  workouts: capped(workoutSchema, 400),
-  weighIns: capped(weighInSchema, 400),
-  peptides: capped(peptideSchema, 50).optional(),
-  vials: capped(vialSchema, 50).optional(),
-  doses: capped(doseSchema, 400).optional(),
+  healthDays: cappedArray(daySchema, 400),
+  workouts: cappedArray(workoutSchema, 400),
+  weighIns: cappedArray(weighInSchema, 400),
+  peptides: cappedArray(peptideSchema, 50).optional(),
+  vials: cappedArray(vialSchema, 50).optional(),
+  doses: cappedArray(doseSchema, 400).optional(),
 });
 
 type RecordsBody = z.infer<typeof recordsSchema>;

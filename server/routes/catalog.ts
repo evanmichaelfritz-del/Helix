@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { validate as zValidator } from "../validate.js";
+import { cappedArray, validate as zValidator } from "../validate.js";
 import { z } from "zod";
 import { PEPTIDE_COLORS, PEPTIDE_UNITS } from "../../shared/types.js";
 import { DEFAULT_PEPTIDE_SCHEDULE, parsePeptideSchedule, serializePeptideSchedule } from "../../shared/schedule.js";
@@ -57,22 +57,15 @@ peptideRoutes.post(
   },
 );
 
-/** Length is checked before element parsing. `.max()` still walks every item after it fails. */
-export const scheduleDaysSchema = z
-  .custom<unknown[]>(
-    (value) => Array.isArray(value) && value.length <= 7,
-    "Array must contain at most 7 element(s)",
-  )
-  .pipe(
-    z.array(
-      // `.int()` in Zod 4 also rejects integers outside the safe range. Zod 3 only checked `Number.isInteger`.
-      z
-        .number()
-        .refine((value) => Number.isInteger(value), "Expected integer, received float")
-        .min(0)
-        .max(6),
-    ),
-  );
+export const scheduleDaysSchema = cappedArray(
+  // `.int()` in Zod 4 also rejects integers outside the safe range. Zod 3 only checked `Number.isInteger`.
+  z
+    .number()
+    .refine((value) => Number.isInteger(value), "Expected integer, received float")
+    .min(0)
+    .max(6),
+  7,
+);
 
 export const peptidePatchSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
