@@ -3,6 +3,7 @@ import { parseLocalDate } from "../../shared/types.js";
 import { parsePeptideSchedule } from "../../shared/schedule.js";
 import type { DoseRow, HealthDayRow, PeptideRow, VialRow, WeighInRow, WorkoutRow } from "../context.js";
 import { num } from "../context.js";
+import { jsonColumn } from "../json-column.js";
 import { isUndone } from "../dialect.js";
 
 function unitOf(unit: string): PeptideUnit {
@@ -15,21 +16,13 @@ function dateOf(value: string) {
 }
 
 export function mapPeptide(row: PeptideRow): Peptide {
-  let scheduleRaw: unknown = row.schedule;
-  if (typeof scheduleRaw === "string") {
-    try {
-      scheduleRaw = JSON.parse(scheduleRaw);
-    } catch {
-      scheduleRaw = undefined;
-    }
-  }
   return {
     id: row.id,
     name: row.name,
     unit: unitOf(row.unit),
     color: row.color,
     lastAmount: num(row.last_amount),
-    schedule: parsePeptideSchedule(scheduleRaw),
+    schedule: parsePeptideSchedule(jsonColumn(row.schedule)),
     bodyEffect: row.body_effect ?? null,
     expectedResults: row.expected_results ?? null,
     createdAt: row.created_at,

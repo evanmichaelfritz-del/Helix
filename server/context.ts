@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import type { Database } from "./db.js";
+import { jsonColumn } from "./json-column.js";
 import type { UserPublic, UserSettings } from "../shared/types.js";
 import { DEFAULT_SETTINGS } from "../shared/types.js";
 
@@ -17,7 +18,7 @@ export type UserRow = {
   email: string | null;
   password_hash: string | null;
   display_name: string | null;
-  settings: string;
+  settings: string | Record<string, unknown>;
   created_at: string;
 };
 
@@ -96,12 +97,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function rawSettings(raw: unknown): Record<string, unknown> | null {
-  try {
-    const parsed: unknown = typeof raw === "string" ? JSON.parse(raw) : raw;
-    return isRecord(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
+  const parsed = jsonColumn(raw);
+  return isRecord(parsed) ? parsed : null;
 }
 
 function parseWeightUnit(parsed: Record<string, unknown>): UserSettings["weightUnit"] {
