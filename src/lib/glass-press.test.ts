@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
@@ -110,38 +111,149 @@ describe("glass-press lock", () => {
   });
 
   it("lists every GLASS_PRESS_TARGETS entry in each shared glass-press CSS block", () => {
-    const css = readFileSync("src/styles.css", "utf8");
-    const rules = cssRules(css);
-    const missing: string[] = [];
-    for (const block of GLASS_PRESS_BLOCKS) {
-      const selectors = selectorsForBlock(rules, block);
-      if (selectors.length === 0) {
-        missing.push(
-          `src/styles.css is missing the "${block.name}" block. Add every GLASS_PRESS_TARGETS selector there.`,
-        );
-        continue;
-      }
-      for (const target of GLASS_PRESS_TARGETS) {
-        for (const required of block.required(target)) {
-          if (!hasSelector(selectors, required)) {
-            missing.push(
-              `Add "${required}" to the "${block.name}" block in src/styles.css. GLASS_PRESS_TARGETS includes "${target}".`,
-            );
-          }
-        }
-      }
-    }
-    expect(missing).toEqual([]);
+    expect(missingGlassPressSelectors(readFileSync("src/styles.css", "utf8"), GLASS_PRESS_TARGETS)).toEqual([]);
+  });
+});
+
+// Glass-pill 2D (#37), before #38 put `.subnav a` on the six blocks.
+const PRE_SUBNAV_STYLES = "36b0fcb8382053aed55bbe31ba876c49d2e5ead9";
+
+describe("glass-press CSS mutations", () => {
+  const css = readFileSync("src/styles.css", "utf8");
+
+  it("passes an earlier .btn{position:relative} rule before the real block", () => {
+    expect(missingGlassPressSelectors(`.btn{position:relative}\n${css}`, GLASS_PRESS_TARGETS)).toEqual([]);
+  });
+
+  it("passes a selector list that follows a closing brace", () => {
+    const sample = "@media (min-width: 1px) {\n  .x { color: red; }\n}\n.btn, .fab { position: relative; }\n";
+    const selectors = cssRules(sample).find((rule) => rule.body.includes("position"))?.selectors;
+    expect(selectors).toEqual([".btn", ".fab"]);
+  });
+
+  it("fails when .day-pill survives only as an inline comment", () => {
+    const mutated = replaceOnce(
+      css,
+      ".expand-btn,\n.day-pill,\n.time-pill,\n",
+      ".expand-btn,\n/* .day-pill, */\n.time-pill,\n",
+    );
+    expect(missingGlassPressSelectors(mutated, GLASS_PRESS_TARGETS)).toEqual([
+      missingSelector("glass host position: relative", ".day-pill", ".day-pill"),
+    ]);
+  });
+
+  it("fails when .subnav a::before survives only as a multi-line comment", () => {
+    const mutated = replaceOnce(css, ".subnav a::before,\n", "/* .subnav a::before,\n*/\n");
+    expect(missingGlassPressSelectors(mutated, GLASS_PRESS_TARGETS)).toEqual([
+      missingSelector("ripple ::before layer", ".subnav a::before", ".subnav a"),
+    ]);
+  });
+
+  it("fails when .day-pill is present only as .sheet .day-pill", () => {
+    const mutated = replaceOnce(css, "\n.day-pill,\n", "\n.sheet .day-pill,\n");
+    expect(missingGlassPressSelectors(mutated, GLASS_PRESS_TARGETS)).toEqual([
+      missingSelector("glass host position: relative", ".day-pill", ".day-pill"),
+    ]);
+  });
+
+  it("fails when .fab is present only as .card .fab", () => {
+    const mutated = replaceOnce(css, "\n.fab,\n.fab-item,\n", "\n.card .fab,\n.fab-item,\n");
+    expect(missingGlassPressSelectors(mutated, GLASS_PRESS_TARGETS)).toEqual([
+      missingSelector("glass host position: relative", ".fab", ".fab"),
+    ]);
+  });
+
+  const droppedFab: Array<{ block: string; from: string; to: string; required: string[] }> = [
+    {
+      block: "reduce-effects backdrop-filter: none",
+      from: ".reduce-effects .subnav a,\n.reduce-effects .fab,\n.reduce-effects .fab-item,\n",
+      to: ".reduce-effects .subnav a,\n.reduce-effects .fab-item,\n",
+      required: [".reduce-effects .fab"],
+    },
+    {
+      block: "glass host position: relative",
+      from: ".time-pill,\n.fab,\n.fab-item,\n",
+      to: ".time-pill,\n.fab-item,\n",
+      required: [".fab"],
+    },
+    {
+      block: "ripple ::before layer",
+      from: ".time-pill::before,\n.fab::before,\n.fab-item::before,\n",
+      to: ".time-pill::before,\n.fab-item::before,\n",
+      required: [".fab::before"],
+    },
+    {
+      block: "is-rippling ::before animation",
+      from: ".time-pill.is-rippling::before,\n.fab.is-rippling::before,\n.fab-item.is-rippling::before,\n",
+      to: ".time-pill.is-rippling::before,\n.fab-item.is-rippling::before,\n",
+      required: [".fab.is-rippling::before"],
+    },
+    {
+      block: "reduced-motion transform: none",
+      from: "  .fab:active,\n  .fab.is-pressing,\n",
+      to: "",
+      required: [".fab:active", ".fab.is-pressing"],
+    },
+    {
+      block: "press scale(var(--glass-press-scale))",
+      from: ".fab:active, .fab.is-pressing,\n",
+      to: "",
+      required: [".fab:active", ".fab.is-pressing"],
+    },
+  ];
+
+  for (const drop of droppedFab) {
+    it(`fails when .fab is dropped from ${drop.block}`, () => {
+      const mutated = replaceOnce(css, drop.from, drop.to);
+      expect(missingGlassPressSelectors(mutated, GLASS_PRESS_TARGETS)).toEqual(
+        drop.required.map((required) => missingSelector(drop.block, required, ".fab")),
+      );
+    });
+  }
+
+  it("fails when a new target has no CSS", () => {
+    const target = ".not-a-control";
+    expect(missingGlassPressSelectors(css, [...GLASS_PRESS_TARGETS, target])).toEqual([
+      missingSelector("reduce-effects backdrop-filter: none", `.reduce-effects ${target}`, target),
+      missingSelector("glass host position: relative", target, target),
+      missingSelector("ripple ::before layer", `${target}::before`, target),
+      missingSelector("is-rippling ::before animation", `${target}.is-rippling::before`, target),
+      missingSelector("reduced-motion transform: none", `${target}:active`, target),
+      missingSelector("reduced-motion transform: none", `${target}.is-pressing`, target),
+      missingSelector("press scale(var(--glass-press-scale))", `${target}:active`, target),
+      missingSelector("press scale(var(--glass-press-scale))", `${target}.is-pressing`, target),
+    ]);
+  });
+
+  it("fails on the pre-#38 styles.css that omitted .subnav a", () => {
+    const oldCss = execFileSync("git", ["show", `${PRE_SUBNAV_STYLES}:src/styles.css`], { encoding: "utf8" });
+    const target = ".subnav a";
+    expect(missingGlassPressSelectors(oldCss, GLASS_PRESS_TARGETS)).toEqual([
+      missingSelector("reduce-effects backdrop-filter: none", `.reduce-effects ${target}`, target),
+      missingSelector("glass host position: relative", target, target),
+      missingSelector("ripple ::before layer", `${target}::before`, target),
+      missingSelector("is-rippling ::before animation", `${target}.is-rippling::before`, target),
+      missingSelector("reduced-motion transform: none", `${target}:active`, target),
+      missingSelector("reduced-motion transform: none", `${target}.is-pressing`, target),
+      missingSelector("press scale(var(--glass-press-scale))", `${target}:active`, target),
+      missingSelector("press scale(var(--glass-press-scale))", `${target}.is-pressing`, target),
+    ]);
   });
 });
 
 type CssRule = { selectors: string[]; body: string };
+
+type SelectorPrefix = {
+  text: string;
+  stem: string;
+};
 
 type GlassBlock = {
   name: string;
   bodyIncludes: string;
   anchor: string;
   union: boolean;
+  prefixes: readonly SelectorPrefix[];
   required: (target: string) => string[];
 };
 
@@ -151,6 +263,7 @@ const GLASS_PRESS_BLOCKS: GlassBlock[] = [
     bodyIncludes: "backdrop-filter: none",
     anchor: ".reduce-effects .btn",
     union: false,
+    prefixes: [],
     required: (target) => [`.reduce-effects ${target}`],
   },
   {
@@ -158,6 +271,7 @@ const GLASS_PRESS_BLOCKS: GlassBlock[] = [
     bodyIncludes: "position: relative",
     anchor: ".btn",
     union: false,
+    prefixes: [],
     required: (target) => [target],
   },
   {
@@ -165,6 +279,7 @@ const GLASS_PRESS_BLOCKS: GlassBlock[] = [
     bodyIncludes: "var(--ripple-x, 50%)",
     anchor: ".btn::before",
     union: false,
+    prefixes: [],
     required: (target) => [`${target}::before`],
   },
   {
@@ -172,6 +287,7 @@ const GLASS_PRESS_BLOCKS: GlassBlock[] = [
     bodyIncludes: "animation: glass-ripple",
     anchor: ".btn.is-rippling::before",
     union: false,
+    prefixes: [],
     required: (target) => [`${target}.is-rippling::before`],
   },
   {
@@ -179,6 +295,7 @@ const GLASS_PRESS_BLOCKS: GlassBlock[] = [
     bodyIncludes: "transform: none",
     anchor: ".btn.is-pressing",
     union: false,
+    prefixes: [],
     required: (target) => [`${target}:active`, `${target}.is-pressing`],
   },
   {
@@ -186,19 +303,48 @@ const GLASS_PRESS_BLOCKS: GlassBlock[] = [
     bodyIncludes: "scale(var(--glass-press-scale))",
     anchor: ".btn.is-pressing",
     union: true,
+    // Theme open is authored as `.toggle .theme-open` beside the toggle.
+    prefixes: [{ text: ".toggle ", stem: ".theme-open" }],
     required: (target) => [`${target}:active`, `${target}.is-pressing`],
   },
 ];
 
+function missingSelector(blockName: string, required: string, target: string): string {
+  return `Add "${required}" to the "${blockName}" block in src/styles.css. GLASS_PRESS_TARGETS includes "${target}".`;
+}
+
+function missingGlassPressSelectors(css: string, targets: readonly string[]): string[] {
+  const rules = cssRules(css);
+  const missing: string[] = [];
+  for (const block of GLASS_PRESS_BLOCKS) {
+    const selectors = selectorsForBlock(rules, block);
+    if (selectors.length === 0) {
+      missing.push(
+        `src/styles.css is missing the "${block.name}" block. Add every GLASS_PRESS_TARGETS selector there.`,
+      );
+      continue;
+    }
+    for (const target of targets) {
+      for (const required of block.required(target)) {
+        if (!hasSelector(selectors, required, block.prefixes)) {
+          missing.push(missingSelector(block.name, required, target));
+        }
+      }
+    }
+  }
+  return missing;
+}
+
 function cssRules(css: string): CssRule[] {
+  const cleaned = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const rules: CssRule[] = [];
   const re = /([^{]+)\{([^{}]*)\}/g;
   let match: RegExpExecArray | null;
-  while ((match = re.exec(css))) {
+  while ((match = re.exec(cleaned))) {
     rules.push({
       selectors: match[1]
         .split(",")
-        .map((part) => part.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ").trim())
+        .map((part) => part.replace(/^[}\s]+/, "").replace(/\s+/g, " ").trim())
         .filter((part) => part.length > 0 && !part.startsWith("@") && !part.includes("{")),
       body: match[2],
     });
@@ -206,16 +352,31 @@ function cssRules(css: string): CssRule[] {
   return rules;
 }
 
-function hasSelector(selectors: string[], required: string): boolean {
-  return selectors.some((selector) => selector === required || selector.endsWith(` ${required}`));
+function hasSelector(selectors: string[], required: string, prefixes: readonly SelectorPrefix[]): boolean {
+  return selectors.some((selector) => {
+    if (selector === required) return true;
+    return prefixes.some((prefix) => required.startsWith(prefix.stem) && selector === `${prefix.text}${required}`);
+  });
 }
 
 function selectorsForBlock(rules: CssRule[], block: GlassBlock): string[] {
-  if (block.union) {
-    return rules.filter((rule) => rule.body.includes(block.bodyIncludes)).flatMap((rule) => rule.selectors);
+  return rules
+    .filter((rule) => {
+      if (!bodyHas(rule.body, block.bodyIncludes)) return false;
+      if (block.union) return true;
+      return hasSelector(rule.selectors, block.anchor, block.prefixes);
+    })
+    .flatMap((rule) => rule.selectors);
+}
+
+function bodyHas(body: string, needle: string): boolean {
+  return body.replace(/\s+/g, "").includes(needle.replace(/\s+/g, ""));
+}
+
+function replaceOnce(css: string, from: string, to: string): string {
+  const at = css.indexOf(from);
+  if (at < 0 || css.indexOf(from, at + from.length) !== -1) {
+    throw new Error(`expected one occurrence of ${JSON.stringify(from)}`);
   }
-  const matched = rules.filter(
-    (rule) => rule.body.includes(block.bodyIncludes) && hasSelector(rule.selectors, block.anchor),
-  );
-  return matched[0]?.selectors ?? [];
+  return `${css.slice(0, at)}${to}${css.slice(at + from.length)}`;
 }
