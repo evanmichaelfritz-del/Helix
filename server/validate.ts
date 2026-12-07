@@ -1,4 +1,4 @@
-import type { ZodType } from "zod";
+import { z, type ZodType } from "zod";
 import { zValidator } from "@hono/zod-validator";
 
 const MAX_ZOD_MESSAGE = 200;
@@ -282,6 +282,16 @@ export function formatZodError(error: { issues: readonly FormattableIssue[] }, i
   if (!issue) return "request: Invalid request";
   const path = issue.path.length > 0 ? issue.path.map(String).join(".") : "request";
   return `${path}: ${clipZodMessage(issueText(issue, input, input !== noInput))}`;
+}
+
+/** Rejects oversized arrays before item schemas run; `z.array().max()` still walks every element. */
+export function cappedArray<T extends ZodType>(item: T, max: number) {
+  return z
+    .custom<unknown[]>(
+      (value) => Array.isArray(value) && value.length <= max,
+      `Array must contain at most ${max} element(s)`,
+    )
+    .pipe(z.array(item));
 }
 
 export function validate<T extends ZodType>(target: "json", schema: T) {
