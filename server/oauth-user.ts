@@ -80,17 +80,18 @@ async function createOAuthUser(
   db: Database,
   opts: { email: string | null; displayName: string | null },
 ): Promise<UserRow> {
+  const settings = JSON.stringify(DEFAULT_SETTINGS);
   const user: UserRow = {
     id: newId(),
     email: opts.email,
     password_hash: null,
     display_name: opts.displayName,
-    settings: JSON.stringify(DEFAULT_SETTINGS),
+    settings,
     created_at: new Date().toISOString(),
   };
   await db.run(
     "INSERT INTO users (id, email, password_hash, display_name, settings, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-    [user.id, user.email, user.password_hash, user.display_name, user.settings, user.created_at],
+    [user.id, user.email, user.password_hash, user.display_name, settings, user.created_at],
   );
   return user;
 }
